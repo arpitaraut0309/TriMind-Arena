@@ -34,7 +34,9 @@ def generate_text(prompt: str) -> str:
             result = response.text
 
             if not result or not result.strip():
-                raise RuntimeError("The AI model returned an empty response.")
+                raise RuntimeError(
+                    "The AI model returned an empty response."
+                )
 
             return result.strip()
 
@@ -42,7 +44,6 @@ def generate_text(prompt: str) -> str:
             message = str(exc)
             upper = message.upper()
 
-            # Do not retry quota errors
             if (
                 "429" in message
                 or "RESOURCE_EXHAUSTED" in upper
@@ -53,7 +54,6 @@ def generate_text(prompt: str) -> str:
                     "Please check your API usage."
                 ) from exc
 
-            # Retry temporary server errors
             temporary_error = any(
                 error in upper
                 for error in [
@@ -79,8 +79,8 @@ def generate_text(prompt: str) -> str:
 
             if temporary_error:
                 raise RuntimeError(
-                    "Gemini is temporarily unavailable after 3 attempts. "
-                    "Please try again later."
+                    "Gemini is temporarily unavailable after "
+                    "3 attempts. Please try again later."
                 ) from exc
 
             raise RuntimeError(
@@ -88,33 +88,74 @@ def generate_text(prompt: str) -> str:
             ) from exc
 
 
-def ask_agent(role: str, question: str) -> str:
+def format_history(conversation_history: list) -> str:
+    """Format recent conversation messages for agent context."""
+
+    if not conversation_history:
+        return "No previous conversation."
+
+    recent_messages = conversation_history[-10:]
+
+    formatted = []
+
+    for message in recent_messages:
+        role = message.get("role", "user")
+        content = message.get("content", "")
+
+        if content:
+            speaker = "User" if role == "user" else "TriMind"
+            formatted.append(f"{speaker}: {content}")
+
+    return "\n".join(formatted)
+
+
+def ask_agent(
+    role: str,
+    question: str,
+    conversation_history: list = None,
+) -> str:
+    """Generate an agent response using conversation context."""
+
+    history = format_history(conversation_history or [])
 
     prompt = f"""
 You are the {role} in TriMind AI Arena.
 
-USER QUESTION:
+PREVIOUS CONVERSATION:
+{history}
+
+LATEST USER MESSAGE:
 {question}
 
 INSTRUCTIONS:
+- Understand the latest message using previous conversation context.
+- Answer follow-up questions without asking the user to repeat context.
+- If the user refers to an earlier topic, identify that topic from history.
 - Answer directly and accurately.
 - Keep answers concise, usually 80-140 words.
 - Use 3-6 short bullet points when appropriate.
 - Avoid unnecessary introductions and conclusions.
 - Include examples only when useful.
-- Preserve important explanations and reasoning.
+- Preserve important explanations.
 - Never invent facts.
 - Do not introduce yourself.
 - Use simple, understandable language.
+- Prioritize the latest user message.
 """
 
     return generate_text(prompt)
 
 
-def get_all_answers(question: str) -> dict:
+def get_all_answers(
+    question: str,
+    conversation_history: list = None,
+) -> dict:
+    """Get responses from all three agents concurrently."""
 
     if not question or not question.strip():
-        raise ValueError("Please enter a question before starting.")
+        raise ValueError(
+            "Please enter a question before starting."
+        )
 
     roles = [
         "Expert Agent",
@@ -128,7 +169,10 @@ def get_all_answers(question: str) -> dict:
 
         future_to_role = {
             executor.submit(
-                ask_agent, role, question.strip()
+                ask_agent,
+                role,
+                question.strip(),
+                conversation_history or [],
             ): role
             for role in roles
         }
