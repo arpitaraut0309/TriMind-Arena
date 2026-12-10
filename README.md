@@ -40,7 +40,6 @@ A user submits a question, and the system follows a multi-agent workflow:
 
 ## System Architecture
 
-
 ![TriMind System Architecture](assets/architecture.png)
 
 ## Technology Stack
