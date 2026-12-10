@@ -1,236 +1,115 @@
-import os
-from dotenv import load_dotenv
-from google import genai
 
-load_dotenv()
-
-api_key = os.getenv("Gemini_API_KEY")
-
-client = genai.Client(api_key=api_key)
+from agents import generate_text
 
 
-DISCUSSION_PROMPT = """
-You are the Discussion Moderator of a multi-agent AI Arena.
-
-Three AI agents have independently answered the same question.
-
-Your task is to conduct a structured debate analysis.
-
-Analyze the responses carefully.
-
-Your analysis MUST contain these sections:
-
-1. AGREEMENT
-What ideas do the agents agree on?
-
-2. DISAGREEMENT
-Where do the agents have different opinions?
-
-3. STRONGEST ARGUMENTS
-Identify the strongest argument from each agent.
-
-4. WEAKNESSES
-Identify weaknesses, missing information or questionable reasoning.
-
-5. BEST COMBINED APPROACH
-Explain which ideas from the three agents should be combined
-to create the strongest final answer.
-
-6. PRELIMINARY WINNER
-Based only on the quality of reasoning, identify which agent
-currently appears strongest.
-
-Be objective.
-Do not choose an agent simply because of its persona.
-"""
-
-
-def discuss_answers(question, answers):
-
-    discussion_input = f"""
-ORIGINAL QUESTION:
-{question}
-
-
-==============================
-EXPERT AGENT
-==============================
-{answers["Expert"]}
-
-
-==============================
-CRITICAL THINKER
-==============================
-{answers["Critical Thinker"]}
-
-
-==============================
-PRACTICAL SOLVER
-==============================
-{answers["Practical Solver"]}
-
-
-Now analyze and moderate the discussion.
-"""
-
-    response = client.models.generate_content(
-        model="gemini-3.6-flash",
-        contents=discussion_input,
-        config={
-            "system_instruction": DISCUSSION_PROMPT
-        }
+def _format_answers(answers: dict) -> str:
+    """Format the agents' answers for the moderator and judge."""
+    return "\n\n".join(
+        f"### {name}\n{answer}"
+        for name, answer in answers.items()
     )
 
-    return response.text
 
-JUDGE_PROMPT = """
-You are the Judge Agent in a multi-agent AI Arena.
+def generate_discussion(question: str, answers: dict) -> str:
+    """Compare the three agents' answers."""
+    if not question.strip() or not answers:
+        raise ValueError("A question and agent answers are required.")
 
-Three AI agents answered the same question.
+    formatted_answers = _format_answers(answers)
 
-Your job is to objectively evaluate their answers.
+    prompt = f"""
+You are the Discussion Moderator of TriMind AI Arena.
 
-Evaluate each agent on these five criteria:
-
-1. Correctness
-2. Relevance
-3. Reasoning
-4. Practicality
-5. Completeness
-
-Give each criterion a score from 0 to 10.
-
-Then calculate the average score for each agent.
-
-Finally:
-
-- Identify the winner
-- Explain why the winner is better
-- Mention important strengths of the other agents
-
-Do NOT choose a winner based on the agent's persona.
-Judge only the quality of the answer.
-
-Return the result in a clear structured format.
-"""
-
-
-def judge_answers(question, answers, discussion):
-
-    judge_input = f"""
-ORIGINAL QUESTION:
+USER QUESTION:
 {question}
 
+THREE AGENT ANSWERS:
+{formatted_answers}
 
-==============================
-EXPERT ANSWER
-==============================
-{answers["Expert"]}
+Write a concise comparison using these sections:
+1. Agreement: the main point shared by the agents.
+2. Differences: only meaningful differences; say "No major disagreement" when appropriate.
+3. Strengths and gaps: one brief point for each agent where useful.
+4. Best combined approach: the key takeaway.
 
-
-==============================
-CRITICAL THINKER ANSWER
-==============================
-{answers["Critical Thinker"]}
-
-
-==============================
-PRACTICAL SOLVER ANSWER
-==============================
-{answers["Practical Solver"]}
+Keep the whole discussion to about 100-150 words unless the question genuinely requires more.
+Discuss only the actual answers above. Do not invent disagreement or weaknesses.
+Do not declare a winner based only on writing style or response length.
+"""
+    return generate_text(prompt)
 
 
-==============================
-DISCUSSION ANALYSIS
-==============================
+def judge_answers(
+    question: str,
+    answers: dict,
+    discussion: str,
+) -> str:
+    """Evaluate each agent against consistent criteria."""
+    formatted_answers = _format_answers(answers)
+
+    prompt = f"""
+You are the Judge Agent of TriMind AI Arena.
+
+USER QUESTION:
+{question}
+
+AGENT ANSWERS:
+{formatted_answers}
+
+MODERATOR DISCUSSION:
 {discussion}
 
+Evaluate all three agents using these criteria:
+- Correctness
+- Relevance
+- Reasoning
+- Practical usefulness
+- Completeness
 
-Now evaluate all three agents and select the best answer.
+Give each criterion a score out of 10, calculate each agent's average, and present the results compactly in a table.
+Add only a one-sentence justification per agent and identify the strongest answer, or state that the results are close.
+Keep the evaluation concise (normally under 180 words).
+
+Judge substance, not length, confidence, or writing style. Do not claim to verify facts you have not verified. Do not reward an answer for being longer.
 """
-
-    response = client.models.generate_content(
-        model="gemini-3.6-flash",
-        contents=judge_input,
-        config={
-            "system_instruction": JUDGE_PROMPT
-        }
-    )
-
-    return response.text
-
-FINAL_PROMPT = """
-You are the Final Answer Agent in TriMind Arena.
-
-You have received:
-- The original user question
-- Three independent AI answers
-- A discussion between the agents
-- The Judge's evaluation
-
-Your task is to create the best possible final answer for the user.
-
-Rules:
-
-1. Use the strongest and most accurate information from all agents.
-2. Give more importance to arguments supported by the discussion and judge.
-3. Do not blindly copy the winning agent.
-4. Remove weak, repetitive or irrelevant information.
-5. If the agents disagree, resolve the disagreement logically.
-6. Do not mention internal agent discussions unless necessary.
-7. Give a clear, natural and useful answer.
-
-The final response should feel like one high-quality answer,
-not a collection of three AI responses.
-"""
+    return generate_text(prompt)
 
 
-def generate_final_answer(question, answers, discussion, judge_result):
+def generate_final_answer(
+    question: str,
+    answers: dict,
+    discussion: str,
+    judgment: str,
+) -> str:
+    """Synthesize a direct answer using the pipeline's findings."""
+    formatted_answers = _format_answers(answers)
 
-    final_input = f"""
-ORIGINAL QUESTION:
+    prompt = f"""
+You are the Final Synthesis Agent of TriMind AI Arena.
+
+ORIGINAL USER QUESTION:
 {question}
 
+AGENT ANSWERS:
+{formatted_answers}
 
-==============================
-EXPERT ANSWER
-==============================
-{answers["Expert"]}
-
-
-==============================
-CRITICAL THINKER ANSWER
-==============================
-{answers["Critical Thinker"]}
-
-
-==============================
-PRACTICAL SOLVER ANSWER
-==============================
-{answers["Practical Solver"]}
-
-
-==============================
-DISCUSSION
-==============================
+MODERATOR DISCUSSION:
 {discussion}
 
+JUDGE EVALUATION:
+{judgment}
 
-==============================
-JUDGE RESULT
-==============================
-{judge_result}
+Produce one clear, useful final answer to the ORIGINAL USER QUESTION.
 
-
-Now create the final answer for the user.
+Requirements:
+- Answer the original question directly in concise, clear language.
+- Usually keep the answer to about 80-160 words; use more only when the question requires it.
+- Combine only the strongest, relevant and supported insights from the agents.
+- Prefer short paragraphs or 3-6 useful bullets. Avoid filler, repetition, lengthy introductions, and generic closing remarks.
+- Include an example only when it materially improves understanding.
+- Preserve essential details, steps, and caveats; do not sacrifice accuracy or completeness just to meet a word target.
+- Resolve differences where possible and mention meaningful uncertainty briefly.
+- Do not copy the three agent answers one after another or repeat the moderator report.
+- Never claim something is correct merely because the judge gave it a high score.
 """
-
-    response = client.models.generate_content(
-        model="gemini-3.6-flash",
-        contents=final_input,
-        config={
-            "system_instruction": FINAL_PROMPT
-        }
-    )
-
-    return response.text
+    return generate_text(prompt)

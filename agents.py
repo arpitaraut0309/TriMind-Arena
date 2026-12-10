@@ -1,3 +1,4 @@
+
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -5,219 +6,138 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dotenv import load_dotenv
 from google import genai
 
-
-
-# LOAD ENVIRONMENT VARIABLES
-
-
 load_dotenv()
 
-api_key = os.getenv("GEMINI_API_KEY")
+API_KEY = os.getenv("GEMINI_API_KEY")
+MODEL = os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite")
 
-if not api_key:
-    raise ValueError(
-        "GEMINI_API_KEY not found. Check your .env file."
+if not API_KEY:
+    raise RuntimeError(
+        "GEMINI_API_KEY is missing. Add it to your .env file."
     )
 
+client = genai.Client(api_key=API_KEY)
 
 
-# GEMINI CLIENT
+def generate_text(prompt: str) -> str:
+    """Generate text with automatic retry for temporary Gemini errors."""
 
+    max_attempts = 3
 
-client = genai.Client(api_key=api_key)
-
-MODEL_NAME = "gemini-3.6-flash"
-
-
-
-# AGENT PERSONAS
-
-
-EXPERT_PROMPT = """
-You are the Expert Agent.
-
-Your role is to provide factual, logical and accurate answers.
-
-Focus on:
-- Correct information
-- Clear reasoning
-- Relevant facts
-- Avoid unsupported claims
-
-Give a clear and well-structured answer.
-"""
-
-
-CRITIC_PROMPT = """
-You are the Critical Thinker Agent.
-
-Your role is to critically analyze the question.
-
-Focus on:
-- Identifying assumptions
-- Finding weaknesses
-- Finding possible mistakes
-- Considering alternative viewpoints
-- Challenging weak reasoning
-
-Do not blindly agree.
-Give a balanced and logical answer.
-"""
-
-
-PRACTICAL_PROMPT = """
-You are the Practical Problem Solver Agent.
-
-Your role is to provide realistic and useful solutions.
-
-Focus on:
-- Real-world applicability
-- Feasibility
-- Practical recommendations
-- Actionable suggestions
-- User needs
-
-Prefer solutions that can actually be implemented.
-"""
-
-
-
-# ASK ONE AGENT
-
-
-def ask_agent(agent_name, question, instruction):
-
-    max_retries = 3
-
-    for attempt in range(max_retries):
-
+    for attempt in range(max_attempts):
         try:
-            print(
-                f"[{agent_name}] Attempt {attempt + 1}/{max_retries}"
-            )
-
             response = client.models.generate_content(
-                model=MODEL_NAME,
-                contents=question,
-                config={
-                    "system_instruction": instruction
-                }
+                model=MODEL,
+                contents=prompt,
             )
 
-            if response and response.text:
-                return {
-                    "agent": agent_name,
-                    "answer": response.text
-                }
+            result = response.text
 
-            return {
-                "agent": agent_name,
-                "answer": "No response generated."
-            }
+            if not result or not result.strip():
+                raise RuntimeError("The AI model returned an empty response.")
 
-        except Exception as e:
+            return result.strip()
 
-            print(
-                f"[{agent_name}] Error: {e}"
+        except Exception as exc:
+            message = str(exc)
+            upper = message.upper()
+
+            # Do not retry quota errors
+            if (
+                "429" in message
+                or "RESOURCE_EXHAUSTED" in upper
+                or "QUOTA" in upper
+            ):
+                raise RuntimeError(
+                    "Gemini quota or rate limit reached. "
+                    "Please check your API usage."
+                ) from exc
+
+            # Retry temporary server errors
+            temporary_error = any(
+                error in upper
+                for error in [
+                    "503",
+                    "UNAVAILABLE",
+                    "500",
+                    "INTERNAL",
+                    "502",
+                    "504",
+                    "TIMEOUT",
+                    "TIMED OUT",
+                ]
             )
 
-            if attempt < max_retries - 1:
-
+            if temporary_error and attempt < max_attempts - 1:
+                wait_time = 2 ** (attempt + 1)
                 print(
-                    f"[{agent_name}] Retrying in 3 seconds..."
+                    f"Gemini temporarily unavailable. "
+                    f"Retrying in {wait_time} seconds..."
                 )
+                time.sleep(wait_time)
+                continue
 
-                time.sleep(3)
+            if temporary_error:
+                raise RuntimeError(
+                    "Gemini is temporarily unavailable after 3 attempts. "
+                    "Please try again later."
+                ) from exc
 
-            else:
-
-                print(
-                    f"[{agent_name}] Failed after 3 attempts."
-                )
-
-                return {
-                    "agent": agent_name,
-                    "answer": "Unable to generate an answer."
-                }
-
+            raise RuntimeError(
+                f"Gemini API request failed: {message}"
+            ) from exc
 
 
-# GET ALL ANSWERS
+def ask_agent(role: str, question: str) -> str:
+
+    prompt = f"""
+You are the {role} in TriMind AI Arena.
+
+USER QUESTION:
+{question}
+
+INSTRUCTIONS:
+- Answer directly and accurately.
+- Keep answers concise, usually 80-140 words.
+- Use 3-6 short bullet points when appropriate.
+- Avoid unnecessary introductions and conclusions.
+- Include examples only when useful.
+- Preserve important explanations and reasoning.
+- Never invent facts.
+- Do not introduce yourself.
+- Use simple, understandable language.
+"""
+
+    return generate_text(prompt)
 
 
-def get_all_answers(question):
+def get_all_answers(question: str) -> dict:
 
-    print("\n")
-    print("=" * 60)
-    print("TRIMIND AI ARENA")
-    print("=" * 60)
+    if not question or not question.strip():
+        raise ValueError("Please enter a question before starting.")
 
-    print("\nQuestion:")
-    print(question)
-
-    print("\nSending question to all agents simultaneously...\n")
-
-    agents = [
-        (
-            "Expert Agent",
-            EXPERT_PROMPT
-        ),
-        (
-            "Critical Thinker",
-            CRITIC_PROMPT
-        ),
-        (
-            "Practical Solver",
-            PRACTICAL_PROMPT
-        )
+    roles = [
+        "Expert Agent",
+        "Critical Thinker",
+        "Practical Solver",
     ]
 
     answers = {}
 
-    
-    # PARALLEL EXECUTION
-    
-
     with ThreadPoolExecutor(max_workers=3) as executor:
 
-        futures = {
+        future_to_role = {
             executor.submit(
-                ask_agent,
-                agent_name,
-                question,
-                instruction
-            ): agent_name
-
-            for agent_name, instruction in agents
+                ask_agent, role, question.strip()
+            ): role
+            for role in roles
         }
 
-        for future in as_completed(futures):
+        for future in as_completed(future_to_role):
+            role = future_to_role[future]
+            answers[role] = future.result()
 
-            result = future.result()
-
-            agent_name = result["agent"]
-            answer = result["answer"]
-
-            answers[agent_name] = answer
-
-    
-    # DISPLAY RESULTS
-
-    print("\n")
-    print("=" * 60)
-    print("INITIAL AGENT ANSWERS")
-    print("=" * 60)
-
-    print("\n EXPERT AGENT")
-    print("-" * 40)
-    print(answers["Expert Agent"])
-
-    print("\n CRITICAL THINKER")
-    print("-" * 40)
-    print(answers["Critical Thinker"])
-
-    print("\n PRACTICAL SOLVER")
-    print("-" * 40)
-    print(answers["Practical Solver"])
-
-    return answers
+    return {
+        role: answers[role]
+        for role in roles
+    }
