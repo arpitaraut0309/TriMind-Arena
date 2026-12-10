@@ -40,32 +40,8 @@ A user submits a question, and the system follows a multi-agent workflow:
 
 ## System Architecture
 
-```text
-             USER QUESTION
-                   |
-                   v
-          CONVERSATION CONTEXT
-                   |
-          +--------+--------+
-          |        |        |
-          v        v        v
-       EXPERT   CRITICAL  PRACTICAL
-       AGENT    THINKER   SOLVER
-          |        |        |
-          +--------+--------+
-                   |
-                   v
-             AI MODERATOR
-                   |
-                   v
-               AI JUDGE
-                   |
-                   v
-            FINAL SYNTHESIS
-                   |
-                   v
-             FINAL ANSWER
-```
+
+![TriMind System Architecture](assets/architecture.png)
 
 ## Technology Stack
 
